@@ -1,0 +1,12 @@
+*.exe
+*.log
+*.token
+
+/config/
+/db/
+/doc_templates/
+/log/
+/target/
+
+docker-image.tar
+setup_project.sh

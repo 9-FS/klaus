@@ -1,0 +1,13 @@
+name: "REPO NAME"
+
+services:
+    REPO NAME:
+        container_name: "REPO NAME"
+        image: "ghcr.io/9-fs/REPO NAME:latest"
+        environment:
+        mem_limit: "1G"
+        volumes:
+            - "/path/to/REPO NAME/config/:/app/config/"
+            - "/path/to/REPO NAME/log/:/app/log/"
+        ports:
+            - ""

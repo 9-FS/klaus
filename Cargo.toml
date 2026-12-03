@@ -1,0 +1,32 @@
+[package]
+authors     = ["9-FS <9fs@sussywussy.de>"]
+categories  = []
+description = ""
+edition     = "2024"
+exclude     = [".gitea/", ".github/"]      # additional to .gitignore
+keywords    = []
+license     = "MIT"
+name        = "temp"
+readme      = "readme.md"
+repository  = "REPO URL"
+version     = "0.0.0"
+
+[dependencies]
+chrono = { version = "^0.4.0", default-features = false }
+include_dir = "^0.7.0"
+load_config = { git = "https://github.com/9-FS/load_config", tag = "1.2.1", features = [
+    "toml_file",
+] }
+log = "^0.4.0"
+r2d2 = "^0.8.0"
+r2d2_sqlite = "^0.36.0"
+rusqlite = { version = "^0.41.0", features = ["bundled"] }
+rusqlite_migration = { version = "^2.0.0", features = ["from-directory"] }
+scaler = "^1.0.0"
+serde = { version = "^1.0.0", features = ["derive"] }
+setup_logging = { git = "https://github.com/9-FS/setup_logging", tag = "2.1.1" }
+thiserror = "^2.0.0"
+
+[lints.clippy]
+needless_late_init = "allow"
+needless_return    = "allow"
