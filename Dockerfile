@@ -7,15 +7,15 @@ RUN cargo build --release
 
 FROM gcr.io/distroless/cc
 WORKDIR "/app/"
-COPY --from=builder "/app/target/release/REPO NAME" "."
+COPY --from=builder "/app/target/release/klaus" "."
 
-ENTRYPOINT ["./REPO NAME"]
+ENTRYPOINT ["./klaus"]
 
 
 # MANUAL BUILD:
 
 # build docker image, save in tar, remove image so only tar remains
-# docker build -t "9-fs/REPO NAME:latest" --no-cache . && docker save "9-fs/REPO NAME:latest" > "docker-image.tar" && docker rmi "9-fs/REPO NAME:latest"
+# docker build -t "9-fs/klaus:latest" --no-cache . && docker save "9-fs/klaus:latest" > "docker-image.tar" && docker rmi "9-fs/klaus:latest"
 
 # on deployment environment load docker image from tar file
 # docker load < "/mnt/user/appdata/docker-image.tar"

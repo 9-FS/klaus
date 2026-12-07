@@ -3,29 +3,40 @@ authors     = ["9-FS <9fs@sussywussy.de>"]
 categories  = []
 description = ""
 edition     = "2024"
-exclude     = [".gitea/", ".github/"]      # additional to .gitignore
+exclude     = [".gitea/", ".github/"]              # additional to .gitignore
 keywords    = []
 license     = "MIT"
-name        = "temp"
+name        = "klaus"
 readme      = "readme.md"
-repository  = "REPO URL"
-version     = "0.0.0"
+repository  = "https://gt.sussywussy.de/9FS/klaus"
+version     = "1.0.0"
 
 [dependencies]
 chrono = { version = "^0.4.0", default-features = false }
-include_dir = "^0.7.0"
 load_config = { git = "https://github.com/9-FS/load_config", tag = "1.2.1", features = [
     "toml_file",
 ] }
 log = "^0.4.0"
-r2d2 = "^0.8.0"
-r2d2_sqlite = "^0.36.0"
-rusqlite = { version = "^0.41.0", features = ["bundled"] }
-rusqlite_migration = { version = "^2.0.0", features = ["from-directory"] }
+reqwest = { version = "^0.12.0", default-features = false, features = [
+    "json",
+    "rustls-tls",
+] }
 scaler = "^1.0.0"
 serde = { version = "^1.0.0", features = ["derive"] }
+serde_json = { version = "^1.0.0", default-features = false }
+serenity = { version = "^0.12.0", default-features = false, features = [
+    "builder",
+    "client",
+    "gateway",
+    "model",
+    "rustls_backend",
+] }
 setup_logging = { git = "https://github.com/9-FS/setup_logging", tag = "2.1.1" }
 thiserror = "^2.0.0"
+tokio = { version = "^1.0.0", default-features = false, features = [
+    "rt-multi-thread",
+] }
+unicode-segmentation = "^1.0.0"
 
 [lints.clippy]
 needless_late_init = "allow"

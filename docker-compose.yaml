@@ -1,13 +1,10 @@
-name: "REPO NAME"
+name: "klaus"
 
 services:
-    REPO NAME:
-        container_name: "REPO NAME"
-        image: "ghcr.io/9-fs/REPO NAME:latest"
-        environment:
+    klaus:
+        container_name: "klaus"
+        image: "gt.sussywussy.de/9fs/klaus:latest"
         mem_limit: "1G"
         volumes:
-            - "/path/to/REPO NAME/config/:/app/config/"
-            - "/path/to/REPO NAME/log/:/app/log/"
-        ports:
-            - ""
+            - "/path/to/klaus/config/:/app/config/"
+            - "/path/to/klaus/log/:/app/log/"

@@ -3,7 +3,7 @@ env:
     UPLOAD_TO_CRATES_IO: false
     REMOTE_URL: "ghcr.io"
     # REMOTE_URL: "gt.sussywussy.de"
-    REPO_NAME: "test"
+    REPO_NAME: "klaus"
     RUN_TESTS: false
     RUST_VERSION: "1.99"
 on:
