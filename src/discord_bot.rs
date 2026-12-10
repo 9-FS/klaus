@@ -30,7 +30,7 @@ impl serenity::all::EventHandler for DiscordBot
     {
         let discord_bot_user: serenity::all::CurrentUser; // discord id
         let message_history: Vec<serenity::all::Message>; // chat message history, contains minimum 1 and up to CONTEXT_MESSAGES number of entries
-        let mut message_history_context: Vec<String> = vec![]; // chat message history actually used as prompt context, all relevant properties of message in 1 string
+        let mut prompt_messages: Vec<String> = vec![]; // messages actually used as prompt, contains list of all users and chat history, all relevant properties of message in 1 string
         let reply: String; // llm reply
 
 
@@ -85,21 +85,27 @@ impl serenity::all::EventHandler for DiscordBot
             Some(s) => guild_members = s.members(&ctx, None, None).await.unwrap_or_default(), // download all guild members once
             None => guild_members = vec![],
         }
+        let mut guild_member_list = vec![]; // list of all guild users to send as header message, so bot also knows people who have not writte within context window
+        for guild_member in &guild_members
+        {
+            guild_member_list.push(format!("{} {} ({})", guild_member.user.id, guild_member.user.name, guild_member.nick.as_deref().unwrap_or_default()));
+        }
+        prompt_messages.push(format!("{}", guild_member_list.join("\n")));
         for message in &message_history
         {
-            let author_nickname;
+            let user_nickname;
             match guild_members.iter().find(|m| m.user.id == message.author.id) // find guild member with same id as message author
             {
-                Some(s) => author_nickname = s.nick.clone().unwrap_or_default(), // get guild nickname
-                None => author_nickname = "".to_owned(),
+                Some(s) => user_nickname = s.nick.clone().unwrap_or_default(), // get guild nickname
+                None => user_nickname = "".to_owned(),
             }
-            message_history_context.push(format!("[{}] {} {} ({}): {}", message.timestamp, message.author.id, message.author.name, author_nickname, message.content));
+            prompt_messages.push(format!("[{}] {} {} ({}): {}", message.timestamp, message.author.id, message.author.name, user_nickname, message.content));
 
         }
-        log::debug!("{}", message_history_context.join("\n"));
+        log::debug!("{}", prompt_messages.join("\n"));
 
         let typing = msg.channel_id.start_typing(&ctx.http); // set typing status as loading screen
-        match prompt(self.config.OPENWEBUI_URL.as_str(), self.config.MODEL.as_deref().unwrap_or_default(), self.config.OPENWEBUI_TOKEN.as_str(), self.config.SYSTEM_PROMPT.as_deref().unwrap_or_default(), message_history_context.as_ref()).await // prompt llm, reformat messages each into 1 string with only necessary information
+        match prompt(self.config.OPENWEBUI_URL.as_str(), self.config.MODEL.as_deref().unwrap_or_default(), self.config.OPENWEBUI_TOKEN.as_str(), self.config.SYSTEM_PROMPT.as_deref().unwrap_or_default(), prompt_messages.as_ref()).await // prompt llm, reformat messages each into 1 string with only necessary information
         {
             Ok(o) => reply = o,
             Err(e) =>
