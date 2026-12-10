@@ -9,7 +9,7 @@ pub async fn main_inner(config: Config) -> Result<(), Error>
     let mut discord_bot: serenity::Client; // discord bot
 
 
-    match serenity::Client::builder(&config.DISCORD_BOT_TOKEN, serenity::all::GatewayIntents::default() | serenity::all::GatewayIntents::MESSAGE_CONTENT)
+    match serenity::Client::builder(&config.DISCORD_BOT_TOKEN, serenity::all::GatewayIntents::default() | serenity::all::GatewayIntents::MESSAGE_CONTENT | serenity::all::GatewayIntents::GUILD_MEMBERS)
         .event_handler(DiscordBot::new(config.clone()))
         .await
     {

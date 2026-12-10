@@ -30,11 +30,12 @@ impl serenity::all::EventHandler for DiscordBot
     {
         let discord_bot_user: serenity::all::CurrentUser; // discord id
         let message_history: Vec<serenity::all::Message>; // chat message history, contains minimum 1 and up to CONTEXT_MESSAGES number of entries
+        let mut message_history_context: Vec<String> = vec![]; // chat message history actually used as prompt context, all relevant properties of message in 1 string
         let reply: String; // llm reply
 
 
-        log::info!("--------------------------------------------------");
-        log::debug!("Received message:\n{msg:#?}");
+        log::debug!("--------------------------------------------------");
+        log::debug!("Received a message.\n{msg:#?}");
 
         match ctx.http.get_current_user().await // retrieve own bot user data
         {
@@ -46,20 +47,24 @@ impl serenity::all::EventHandler for DiscordBot
             }
         }
 
+        if msg.author.id == discord_bot_user.id // if bot itself is message author: ignore message
+        {
+            log::debug!("Bot user itself is the author. Ignoring message.");
+            return;
+        }
         if msg.mentions.iter().any(|u| u.id == discord_bot_user.id) == false // if bot has not been mentioned anywhere explicitly (@role or @everyone don't trigger): ignore message
         {
             log::debug!("Bot user has not been mentioned. Ignoring message.");
             return;
         }
-        if msg.author.id == discord_bot_user.id // if bot mentions itself for some reason: ignore message
+        if log::log_enabled!(log::Level::Debug) == false
         {
-            log::debug!("Bot user has been mentioned by itself. Ignoring message.");
-            return;
+            log::info!("--------------------------------------------------");
+            log::info!("Received a message.\n\"{}\"", msg.content);
         }
-        log::info!("Received message:\n{}", msg.content);
 
 
-        match msg.channel_id.messages(&ctx.http, serenity::all::GetMessages::new().limit(self.config.CONTEXT_MESSAGES)).await // retrieve message history up to CONTEXT_MESSAGES number of entries
+        match msg.channel_id.messages(&ctx, serenity::all::GetMessages::new().limit(self.config.CONTEXT_MESSAGES)).await // retrieve message history up to CONTEXT_MESSAGES number of entries
         {
             Ok(mut o) =>
             {
@@ -73,10 +78,28 @@ impl serenity::all::EventHandler for DiscordBot
             }
         }
         log::info!("Retrieved message history.");
-        log::debug!("{:?}", message_history.iter().map(|m| m.content.as_str()).collect::<Vec<&str>>());
+
+        let guild_members;
+        match msg.guild_id
+        {
+            Some(s) => guild_members = s.members(&ctx, None, None).await.unwrap_or_default(), // download all guild members once
+            None => guild_members = vec![],
+        }
+        for message in &message_history
+        {
+            let author_nickname;
+            match guild_members.iter().find(|m| m.user.id == message.author.id) // find guild member with same id as message author
+            {
+                Some(s) => author_nickname = s.nick.clone().unwrap_or_default(), // get guild nickname
+                None => author_nickname = "".to_owned(),
+            }
+            message_history_context.push(format!("[{}] {} {} ({}): {}", message.timestamp, message.author.id, message.author.name, author_nickname, message.content));
+
+        }
+        log::debug!("{}", message_history_context.join("\n"));
 
         let typing = msg.channel_id.start_typing(&ctx.http); // set typing status as loading screen
-        match prompt(self.config.OPENWEBUI_URL.clone(), self.config.MODEL.clone(), self.config.OPENWEBUI_TOKEN.clone(), self.config.SYSTEM_PROMPT.clone(), message_history.iter().map(|m| (m.author.name.clone(), m.content.clone())).collect()).await // prompt llm, reformat messages to only include author name and content
+        match prompt(self.config.OPENWEBUI_URL.as_str(), self.config.MODEL.as_deref().unwrap_or_default(), self.config.OPENWEBUI_TOKEN.as_str(), self.config.SYSTEM_PROMPT.as_deref().unwrap_or_default(), message_history_context.as_ref()).await // prompt llm, reformat messages each into 1 string with only necessary information
         {
             Ok(o) => reply = o,
             Err(e) =>
@@ -85,22 +108,21 @@ impl serenity::all::EventHandler for DiscordBot
                 return;
             }
         }
-        log::info!("Received reply.");
-        log::debug!("{reply}");
+        log::info!("Received LLM reply.\n\"{reply}\"");
         typing.stop(); // stop typing because messages come now, otherwise typing is displayed again after messages are sent
 
+        log::info!("Forwarding LLM reply to discord..."); // log at beginning, because sending message will trigger further debug messages and then runs get intertwined
         let mut buffer = "".to_owned();
         for g in reply.graphemes(true) // forward reply in 2000 B chunks to discord
         {
             if 2000 < buffer.len() + g.len() // if adding next grapheme would bust limit
             {
-                msg.channel_id.say(&ctx.http, buffer).await.unwrap(); // send current part
+                msg.channel_id.say(&ctx, buffer).await.unwrap(); // send current part
                 buffer = "".to_owned();
             }
             buffer.push_str(g);
         }
-        if buffer.is_empty() == false {msg.channel_id.say(&ctx.http, buffer).await.unwrap();} // send last part
-        log::info!("Forwarded reply to discord.");
+        if buffer.is_empty() == false {msg.channel_id.say(&ctx, buffer).await.unwrap();} // send last part
 
         return;
     }
@@ -115,24 +137,24 @@ impl serenity::all::EventHandler for DiscordBot
 /// - `model`: which model in the backend to use, pass None or empty value for default model
 /// - `token`: backend token for authentication
 /// - `system_prompt`: system prompt to set general model behaviour
-/// - `messages`: message history to send for prompt, expects pairs of author name and message content
+/// - `messages`: message history to send for prompt, expects timestamp, author, content and so on to be hardcoded together and parsed with system prompt
 ///
 /// # Returns
 /// - LLM reply or error
-async fn prompt(url: String, model: Option<String>, token: String, system_prompt: Option<String>, messages: Vec<(String, String)>) -> Result<String, PromptError>
+async fn prompt(url: &str, model: &str, token: &str, system_prompt: &str, messages: &Vec<String>) -> Result<String, PromptError>
 {
     let mut payload: Vec<serde_json::Value>; // prompt payload, contains system prompt and messages with author name and content
 
 
-    payload = vec![serde_json::json!({"role": "system", "content": system_prompt.unwrap_or_default()})]; // system prompt
-    payload.extend(messages.iter().map(|(a, c)| serde_json::json!({"role": "user", "name": a, "content": c}))); // append messages
+    payload = vec![serde_json::json!({"role": "system", "content": system_prompt})]; // system prompt
+    payload.extend(messages.iter().map(|m| serde_json::json!({"role": "user", "content": m}))); // append messages
 
 
     let r = reqwest::Client::new()
         .post(url)
         .bearer_auth(token)
         .json(&serde_json::json!({
-            "model": model.unwrap_or_default(),
+            "model": model,
             "messages": payload,
         }))
         .send().await?
