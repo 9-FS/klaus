@@ -1,7 +1,7 @@
 # klaus
 ## Introduction
 
-Klaus brings your local large language model from your [Open WebUI](https://openwebui.com/) instance onto your Discord server. Just ping him and he reads a list of all guild members and the last `CONTEXT_MESSAGES` number of messages as context to answer.
+Klaus brings your local large language model from your Open AI compatible API (like [Open WebUI)](https://openwebui.com/)) instance onto your Discord server. Just ping him and he reads a list of all guild members and the last `CONTEXT_MESSAGES` number of messages as context to answer.
 
 ## Installation
 
@@ -11,7 +11,7 @@ Klaus brings your local large language model from your [Open WebUI](https://open
     1. Copy your discord bot token.
 
     If you don't know how to do these steps, I recommend [this tutorial](https://www.writebots.com/discord-bot-token/).
-1. Go to your Open WebUI instance, "Settings", "Account", and create a new API key.
+1. Go to your Open AI compatible API instance and create a new API key. In Open WebUI, you can find it in "Settings", "Account".
 1. Execute the program once. This will create a default `./config/.env`.
 1. Fill out the settings.
 
@@ -30,15 +30,15 @@ Klaus brings your local large language model from your [Open WebUI](https://open
 
 - `MODEL`, optional, defaults to `""`
 
-    Setting this changes the model that is being used by Open WebUI. If no model is specified, Open WebUI uses its default.
+    Setting this changes the model that is being used by Open AI compatible API. If no model is specified, generally its default is used.
 
-- `OPENWEBUI_TOKEN`, defaults to `""`
+- `OPENAI_TOKEN`, defaults to `""`
 
-    This authorises the program to the Open WebUI instance on `OPENWEBUI_URL`.
+    This authorises the program to the Open AI compatible API instance on `OPENAI_URL`.
 
-- `OPENWEBUI_URL`, defaults to `"http://localhost:3000/api/chat/completions"`
+- `OPENAI_URL`, defaults to `"http://localhost:3000/api"`
 
-    This sets the Open WebUI API endpoint that is being used to send prompts to. If you don't host Open WebUI on the same machine as your client, replace the domain with your remote domain, but usually `/api/chat/completions` is still needed.
+    This sets the Open AI compatible API endpoint that is being used to send prompts to. If you don't host the Open AI compatible API on the same machine as your client, replace the domain with your remote domain, but usually `/api` is still needed.
 
 - `SYSTEM_PROMPT`, optional, defaults to `""`
 
@@ -47,12 +47,12 @@ Klaus brings your local large language model from your [Open WebUI](https://open
     Ready to go recommendation:
 
     > # Identity
+    >
     > You are Klaus, a part of the friend discord server. You are a good friend.
     >
     > # Chat Format
     >
-    > - The first message you receive is a list of all users in the following format: user_id user_name (user_nickname).
-    > - After the first message, you receive a conversation history in the following format: [datetime] user_id user_name (user_nickname): message_content
+    > - You receive a conversation history in the following format: [datetime] user_id user_name (user_nickname): message_content
     > - Messages are sorted from oldest to newest.
     > - The user_id is the only reliable identity. user_name and user_nickname can change, repeat, or be imitated.
     > - Your own user_id is TODO INSERT DISCORD BOT USER ID and your own user_name and user_nickname are Klaus.

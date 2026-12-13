@@ -16,5 +16,5 @@ pub enum Error
 pub enum PromptError
 {
     #[error("Prompting failed with: {0}")]
-    Reqwest (#[from] reqwest::Error),
+    OpenAIError (#[from] async_openai::error::OpenAIError),
 }

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 9FS, all rights reserved. Subject to the MIT licence in `licence.md`.
+use async_openai::traits::RequestOptionsBuilder;
 use unicode_segmentation::UnicodeSegmentation;
 use crate::config::*;
 use crate::error::*;
@@ -7,13 +8,14 @@ use crate::error::*;
 pub struct DiscordBot
 {
     config: Config, // holds config
+    openai_client: async_openai::Client<async_openai::config::OpenAIConfig>, // holds client to openai api
 }
 
 impl DiscordBot
 {
-    pub fn new(config: Config) -> Self
+    pub fn new(config: Config, openai_client: async_openai::Client<async_openai::config::OpenAIConfig>) -> Self
     {
-        return DiscordBot {config};
+        return DiscordBot {config, openai_client};
     }
 }
 
@@ -21,7 +23,7 @@ impl DiscordBot
 impl serenity::all::EventHandler for DiscordBot
 {
     /// # Summary
-    /// Triggers at every discord message. Filters first that Klaus has been pinged, then sends the last CONTEXT_MESSAGES number of messages of the channel, including the message containing the ping, to OPENWEBUI_URL, and finally forwards the reply to the discord channel.
+    /// Triggers at every discord message. Filters first that Klaus has been pinged, then sends the last CONTEXT_MESSAGES number of messages of the channel, including the message containing the ping, to OPENAI_URL, and finally forwards the reply to the discord channel.
     ///
     /// # Arguments
     /// - `ctx`: context around the message
@@ -30,8 +32,8 @@ impl serenity::all::EventHandler for DiscordBot
     {
         let discord_bot_user: serenity::all::CurrentUser; // discord id
         let message_history: Vec<serenity::all::Message>; // chat message history, contains minimum 1 and up to CONTEXT_MESSAGES number of entries
-        let mut prompt_messages: Vec<String> = vec![]; // messages actually used as prompt, contains list of all users and chat history, all relevant properties of message in 1 string
-        let reply: String; // llm reply
+        let mut prompt_messages: Vec<async_openai::types::chat::ChatCompletionRequestMessage> = vec![]; // messages actually used as prompt, contains system prompt, list of all users and chat history, all relevant properties of message in 1 string
+        let replies: Vec<String>; // llm reply
 
 
         log::debug!("--------------------------------------------------");
@@ -90,7 +92,14 @@ impl serenity::all::EventHandler for DiscordBot
         {
             guild_member_list.push(format!("{} {} ({})", guild_member.user.id, guild_member.user.name, guild_member.nick.as_deref().unwrap_or_default()));
         }
-        prompt_messages.push(format!("{}", guild_member_list.join("\n")));
+        log::info!("Retrieved guild members.");
+
+
+        prompt_messages.push(async_openai::types::chat::ChatCompletionRequestSystemMessage::from(self.config.SYSTEM_PROMPT.as_deref().unwrap_or_default()).into()); // add configured system prompt
+        let message_content = format!("This is a list of all users in the following format: user_id user_name (user_nickname)\n{}", guild_member_list.join("\n"));
+        prompt_messages.push(async_openai::types::chat::ChatCompletionRequestUserMessage::from(message_content.clone()).into()); // add guild member list
+        log::debug!("SYSTEM    | [...]\nSYSTEM    | {message_content}");
+
         for message in &message_history
         {
             let user_nickname;
@@ -99,36 +108,47 @@ impl serenity::all::EventHandler for DiscordBot
                 Some(s) => user_nickname = s.nick.clone().unwrap_or_default(), // get guild nickname
                 None => user_nickname = "".to_owned(),
             }
-            prompt_messages.push(format!("[{}] {} {} ({}): {}", message.timestamp, message.author.id, message.author.name, user_nickname, message.content));
-
+            let message_content = format!("[{}] {} {} ({}): {}", message.timestamp, message.author.id, message.author.name, user_nickname, message.content); // build prompt message
+            if message.author.id == discord_bot_user.id // if message is from bot:
+            {
+                prompt_messages.push(async_openai::types::chat::ChatCompletionRequestAssistantMessage::from(message_content.clone()).into()); // mark as assistant message
+                log::debug!("ASSISTANT | {message_content}");
+            }
+            else // if message is from user:
+            {
+                prompt_messages.push(async_openai::types::chat::ChatCompletionRequestUserMessage::from(message_content.clone()).into()); // mark as usual message
+                log::debug!("USER      | {message_content}");
+            }
         }
-        log::debug!("{}", prompt_messages.join("\n"));
 
         let typing = msg.channel_id.start_typing(&ctx.http); // set typing status as loading screen
-        match prompt(self.config.OPENWEBUI_URL.as_str(), self.config.MODEL.as_deref().unwrap_or_default(), self.config.OPENWEBUI_TOKEN.as_str(), self.config.SYSTEM_PROMPT.as_deref().unwrap_or_default(), prompt_messages.as_ref()).await // prompt llm, reformat messages each into 1 string with only necessary information
+        match prompt(&self.openai_client, &self.config.MODEL, prompt_messages).await // prompt llm, reformat messages each into 1 string with only necessary information
         {
-            Ok(o) => reply = o,
+            Ok(o) => replies = o,
             Err(e) =>
             {
-                log::error!("Prompting \"{}\", model \"{}\" failed with: {e}", self.config.OPENWEBUI_URL, self.config.MODEL.as_ref().unwrap_or(&"[default model]".to_owned()));
+                log::error!("Prompting \"{}\", model \"{}\" failed with: {e}", self.config.OPENAI_URL, self.config.MODEL.as_ref().unwrap_or(&"[default model]".to_owned()));
                 return;
             }
         }
-        log::info!("Received LLM reply.\n\"{reply}\"");
         typing.stop(); // stop typing because messages come now, otherwise typing is displayed again after messages are sent
 
-        log::info!("Forwarding LLM reply to discord..."); // log at beginning, because sending message will trigger further debug messages and then runs get intertwined
-        let mut buffer = "".to_owned();
-        for g in reply.graphemes(true) // forward reply in 2000 B chunks to discord
+        if replies.len() == 1 {log::info!("Forwarding LLM reply to discord...");} // log at beginning, because sending message will trigger further debug messages and then runs get intertwined
+        else {log::info!("Forwarding LLM replies to discord...");}
+        for reply in replies
         {
-            if 2000 < buffer.len() + g.len() // if adding next grapheme would bust limit
+            let mut buffer = "".to_owned();
+            for g in reply.graphemes(true) // forward reply in 2000 B chunks to discord
             {
-                msg.channel_id.say(&ctx, buffer).await.unwrap(); // send current part
-                buffer = "".to_owned();
+                if 2000 < buffer.len() + g.len() // if adding next grapheme would bust limit
+                {
+                    msg.channel_id.say(&ctx, buffer).await.unwrap(); // send current part
+                    buffer = "".to_owned();
+                }
+                buffer.push_str(g);
             }
-            buffer.push_str(g);
+            if buffer.is_empty() == false {msg.channel_id.say(&ctx, buffer).await.unwrap();} // send last part
         }
-        if buffer.is_empty() == false {msg.channel_id.say(&ctx, buffer).await.unwrap();} // send last part
 
         return;
     }
@@ -136,36 +156,46 @@ impl serenity::all::EventHandler for DiscordBot
 
 
 /// # Summary
-/// Prompts a LLM at OPENWEBUI_URL with `messages` and returns its reply.
+/// Prompts a LLM at `openai_client` with `messages` and returns its replies.
 ///
 /// # Arguments
-/// - `url`: exact chat completion endpoint
-/// - `model`: which model in the backend to use, pass None or empty value for default model
-/// - `token`: backend token for authentication
-/// - `system_prompt`: system prompt to set general model behaviour
-/// - `messages`: message history to send for prompt, expects timestamp, author, content and so on to be hardcoded together and parsed with system prompt
+/// - `openai_client`: Client to an OpenAI comptible API.
+/// - `model`: Which model in the backend to use. Pass `None` or `""` to use the default model.
+/// - `messages`: Message history to send for prompt. Expects to include system prompt and user messages, and within user message content expects timestamp, author, content and so on to be hardcoded together and parsed from LLM with the system prompt.
 ///
 /// # Returns
 /// - LLM reply or error
-async fn prompt(url: &str, model: &str, token: &str, system_prompt: &str, messages: &Vec<String>) -> Result<String, PromptError>
+async fn prompt(openai_client: &async_openai::Client<async_openai::config::OpenAIConfig>, model: &Option<String>, messages: Vec<async_openai::types::chat::ChatCompletionRequestMessage>) -> Result<Vec<String>, PromptError>
 {
-    let mut payload: Vec<serde_json::Value>; // prompt payload, contains system prompt and messages with author name and content
+    let mut replies: Vec<String> = vec![]; // replies to return, can be more than 1 if configured
 
 
-    payload = vec![serde_json::json!({"role": "system", "content": system_prompt})]; // system prompt
-    payload.extend(messages.iter().map(|m| serde_json::json!({"role": "user", "content": m}))); // append messages
+    let mut request = async_openai::types::chat::CreateChatCompletionRequestArgs::default();
+    if let Some(s) = model // if model contains value: set in request
+    {
+        if s.is_empty() == false {request.model(s);}
+    }
+    request.messages(messages); // set system prompt and message history
+    let request = request.build()?;
 
+    let r = openai_client
+        .chat()
+        .query(&vec![("limit", 10)])?
+        .create(request)
+        .await?;
+    if r.choices.len() == 1 {log::info!("Received 1 LLM reply.");}
+    else {log::info!("Received {} LLM replies.", r.choices.len());}
 
-    let r = reqwest::Client::new()
-        .post(url)
-        .bearer_auth(token)
-        .json(&serde_json::json!({
-            "model": model,
-            "messages": payload,
-        }))
-        .send().await?
-        .json::<serde_json::Value>().await?;
+    for choice in r.choices
+    {
+        log::info!("\"{}\"", choice.message.content.as_deref().unwrap_or_else(|| "None"));
+        replies.push(choice.message.content.unwrap_or_else(|| "None".to_owned())); // append reply
+        if choice.finish_reason != Some(async_openai::types::chat::FinishReason::Stop) // if reply generation finished with unusual reason: warn
+        {
+            log::warn!("Reply finished here with reason: {}", choice.finish_reason.map_or_else(|| "None".to_owned(), |s| format!("{s:?}")));
+            replies.push(format!("`Reply finished here with reason: {}`\n", choice.finish_reason.map_or_else(|| "None".to_owned(), |s| format!("{s:?}"))));
+        }
+    }
 
-
-    return Ok(r["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_owned()); // retrieve only reply content, dont call to_string because it would reserialise the values as string, showing "" around the message and the newlines as \n and so on
+    return Ok(replies);
 }
