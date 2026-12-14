@@ -29,8 +29,8 @@ impl serenity::all::EventHandler for DiscordBot
     async fn message(&self, ctx: serenity::prelude::Context, msg: serenity::model::channel::Message)
     {
         let discord_bot_user: serenity::all::CurrentUser; // discord id
+        let guild_members: Vec<serenity::all::Member>;  // list of all guild members
         let message_history: Vec<serenity::all::Message>; // chat message history, contains minimum 1 and up to CONTEXT_MESSAGES number of entries
-        let mut prompt_messages: Vec<String> = vec![]; // messages actually used as prompt, contains list of all users and chat history, all relevant properties of message in 1 string
         let reply: String; // llm reply
 
 
@@ -79,33 +79,24 @@ impl serenity::all::EventHandler for DiscordBot
         }
         log::info!("Retrieved message history.");
 
-        let guild_members;
         match msg.guild_id
         {
             Some(s) => guild_members = s.members(&ctx, None, None).await.unwrap_or_default(), // download all guild members once
             None => guild_members = vec![],
         }
-        let mut guild_member_list = vec![]; // list of all guild users to send as header message, so bot also knows people who have not writte within context window
-        for guild_member in &guild_members
-        {
-            guild_member_list.push(format!("{} {} ({})", guild_member.user.id, guild_member.user.name, guild_member.nick.as_deref().unwrap_or_default()));
-        }
-        prompt_messages.push(format!("{}", guild_member_list.join("\n")));
-        for message in &message_history
-        {
-            let user_nickname;
-            match guild_members.iter().find(|m| m.user.id == message.author.id) // find guild member with same id as message author
-            {
-                Some(s) => user_nickname = s.nick.clone().unwrap_or_default(), // get guild nickname
-                None => user_nickname = "".to_owned(),
-            }
-            prompt_messages.push(format!("[{}] {} {} ({}): {}", message.timestamp, message.author.id, message.author.name, user_nickname, message.content));
+        log::info!("Retrieved guild members.");
 
-        }
-        log::debug!("{}", prompt_messages.join("\n"));
 
         let typing = msg.channel_id.start_typing(&ctx.http); // set typing status as loading screen
-        match prompt(self.config.OPENWEBUI_URL.as_str(), self.config.MODEL.as_deref().unwrap_or_default(), self.config.OPENWEBUI_TOKEN.as_str(), self.config.SYSTEM_PROMPT.as_deref().unwrap_or_default(), prompt_messages.as_ref()).await // prompt llm, reformat messages each into 1 string with only necessary information
+        match prompt
+        (
+            self.config.OPENWEBUI_URL.as_str(),
+            self.config.MODEL.as_deref().unwrap_or_default(),
+            self.config.OPENWEBUI_TOKEN.as_str(),
+            self.config.SYSTEM_PROMPT.as_deref().unwrap_or_default(),
+            &discord_bot_user,
+            &guild_members,
+            &message_history).await // prompt llm, reformat messages each into 1 string with only necessary information
         {
             Ok(o) => reply = o,
             Err(e) =>
@@ -143,17 +134,50 @@ impl serenity::all::EventHandler for DiscordBot
 /// - `model`: which model in the backend to use, pass None or empty value for default model
 /// - `token`: backend token for authentication
 /// - `system_prompt`: system prompt to set general model behaviour
-/// - `messages`: message history to send for prompt, expects timestamp, author, content and so on to be hardcoded together and parsed with system prompt
+/// - `discord_bot_user`: own discord id to determine mark own messages with role "assistant"
+/// - `guild_members`: list of all guild members to add author nicknames
+/// - `messages`: chat message history to send
 ///
 /// # Returns
 /// - LLM reply or error
-async fn prompt(url: &str, model: &str, token: &str, system_prompt: &str, messages: &Vec<String>) -> Result<String, PromptError>
+async fn prompt(url: &str, model: &str, token: &str, system_prompt: &str, discord_bot_user: &serenity::all::CurrentUser, guild_members: &Vec<serenity::all::Member>, message_history: &Vec<serenity::all::Message>) -> Result<String, PromptError>
 {
     let mut payload: Vec<serde_json::Value>; // prompt payload, contains system prompt and messages with author name and content
 
 
-    payload = vec![serde_json::json!({"role": "system", "content": system_prompt})]; // system prompt
-    payload.extend(messages.iter().map(|m| serde_json::json!({"role": "user", "content": m}))); // append messages
+    payload = vec![serde_json::json!({"role": "system", "content": system_prompt})]; // add configured system prompt
+
+    let mut guild_member_list = vec![]; // list of all guild users to send as header message, so bot also knows people who have not written within context window
+    for guild_member in guild_members
+    {
+        guild_member_list.push(format!("{} {} ({})", guild_member.user.id, guild_member.user.name, guild_member.nick.as_deref().unwrap_or_default()));
+    }
+    let message_content = format!("This is a list of all users in the following format: user_id user_name (user_nickname)\n{}", guild_member_list.join("\n"));
+    payload.push(serde_json::json!({"role": "system", "content": message_content})); // add guild member list
+    log::debug!("SYSTEM    | [...]\nSYSTEM    | {message_content}");
+
+    for message in message_history // append messages
+    {
+        let user_nickname;
+        match guild_members.iter().find(|m| m.user.id == message.author.id) // find guild member with same id as message author
+        {
+            Some(s) => user_nickname = s.nick.clone().unwrap_or_default(), // get guild nickname
+            None => user_nickname = "".to_owned(),
+        }
+
+        let message_content = format!("[{}] {} {} ({}): {}", message.timestamp, message.author.id, message.author.name, user_nickname, message.content);
+        if message.author.id == discord_bot_user.id // if message is from bot:
+        {
+            payload.push(serde_json::json!({"role": "assistant", "content": message_content})); // mark as assistant message
+            log::debug!("ASSISTANT | {message_content}");
+        }
+        else // if message is from user:
+        {
+            payload.push(serde_json::json!({"role": "user", "content": message_content})); // mark as usual message
+            log::debug!("USER      | {message_content}");
+        }
+
+    }
 
 
     let r = reqwest::Client::new()
