@@ -122,12 +122,12 @@ impl serenity::all::EventHandler for DiscordBot
         }
 
         let typing = msg.channel_id.start_typing(&ctx.http); // set typing status as loading screen
-        match prompt(&self.openai_client, &self.config.MODEL, prompt_messages).await // prompt llm, reformat messages each into 1 string with only necessary information
+        match prompt(&self.openai_client, &self.config.MODEL, self.config.INTERNET_SEARCH.unwrap_or_default(), prompt_messages).await // prompt llm, reformat messages each into 1 string with only necessary information
         {
             Ok(o) => replies = o,
             Err(e) =>
             {
-                log::error!("Prompting \"{}\", model \"{}\" failed with: {e}", self.config.OPENAI_URL, self.config.MODEL.as_ref().unwrap_or(&"[default model]".to_owned()));
+                log::error!("Prompting \"{}\", model \"{}\" failed with: {e}", self.config.OPENAI_URL, self.config.MODEL);
                 return;
             }
         }
@@ -161,19 +161,21 @@ impl serenity::all::EventHandler for DiscordBot
 /// # Arguments
 /// - `openai_client`: Client to an OpenAI comptible API.
 /// - `model`: Which model in the backend to use. Pass `None` or `""` to use the default model.
+/// - `internet_search`: Whether to search the internet or not.
 /// - `messages`: Message history to send for prompt. Expects to include system prompt and user messages, and within user message content expects timestamp, author, content and so on to be hardcoded together and parsed from LLM with the system prompt.
 ///
 /// # Returns
 /// - LLM reply or error
-async fn prompt(openai_client: &async_openai::Client<async_openai::config::OpenAIConfig>, model: &Option<String>, messages: Vec<async_openai::types::chat::ChatCompletionRequestMessage>) -> Result<Vec<String>, PromptError>
+async fn prompt(openai_client: &async_openai::Client<async_openai::config::OpenAIConfig>, model: &str, internet_search: bool, messages: Vec<async_openai::types::chat::ChatCompletionRequestMessage>) -> Result<Vec<String>, PromptError>
 {
     let mut replies: Vec<String> = vec![]; // replies to return, can be more than 1 if configured
 
 
     let mut request = async_openai::types::chat::CreateChatCompletionRequestArgs::default();
-    if let Some(s) = model // if model contains value: set in request
+    request.model(model);
+    if internet_search // enable internet search
     {
-        if s.is_empty() == false {request.model(s);}
+        request.web_search_options(async_openai::types::chat::WebSearchOptions::default());
     }
     request.messages(messages); // set system prompt and message history
     let request = request.build()?;
