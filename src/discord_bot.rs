@@ -31,8 +31,8 @@ impl serenity::all::EventHandler for DiscordBot
     async fn message(&self, ctx: serenity::prelude::Context, msg: serenity::model::channel::Message)
     {
         let discord_bot_user: serenity::all::CurrentUser; // discord id
+        let guild_members: Vec<serenity::all::Member>; // discord users
         let message_history: Vec<serenity::all::Message>; // chat message history, contains minimum 1 and up to CONTEXT_MESSAGES number of entries
-        let mut prompt_messages: Vec<async_openai::types::chat::ChatCompletionRequestMessage> = vec![]; // messages actually used as prompt, contains system prompt, list of all users and chat history, all relevant properties of message in 1 string
         let replies: Vec<String>; // llm reply
 
 
@@ -81,53 +81,28 @@ impl serenity::all::EventHandler for DiscordBot
         }
         log::info!("Retrieved message history.");
 
-        let guild_members;
         match msg.guild_id
         {
             Some(s) => guild_members = s.members(&ctx, None, None).await.unwrap_or_default(), // download all guild members once
             None => guild_members = vec![],
         }
-        let mut guild_member_list = vec![]; // list of all guild users to send as header message, so bot also knows people who have not writte within context window
-        for guild_member in &guild_members
-        {
-            guild_member_list.push(format!("{} {} ({})", guild_member.user.id, guild_member.user.name, guild_member.nick.as_deref().unwrap_or_default()));
-        }
         log::info!("Retrieved guild members.");
 
 
-        prompt_messages.push(async_openai::types::chat::ChatCompletionRequestSystemMessage::from(self.config.SYSTEM_PROMPT.as_deref().unwrap_or_default()).into()); // add configured system prompt
-        let message_content = format!("This is a list of all users in the following format: user_id user_name (user_nickname)\n{}", guild_member_list.join("\n"));
-        prompt_messages.push(async_openai::types::chat::ChatCompletionRequestUserMessage::from(message_content.clone()).into()); // add guild member list
-        log::debug!("SYSTEM    | [...]\nSYSTEM    | {message_content}");
-
-        for message in &message_history
-        {
-            let user_nickname;
-            match guild_members.iter().find(|m| m.user.id == message.author.id) // find guild member with same id as message author
-            {
-                Some(s) => user_nickname = s.nick.clone().unwrap_or_default(), // get guild nickname
-                None => user_nickname = "".to_owned(),
-            }
-            let message_content = format!("[{}] {} {} ({}): {}", message.timestamp, message.author.id, message.author.name, user_nickname, message.content); // build prompt message
-            if message.author.id == discord_bot_user.id // if message is from bot:
-            {
-                prompt_messages.push(async_openai::types::chat::ChatCompletionRequestAssistantMessage::from(message_content.clone()).into()); // mark as assistant message
-                log::debug!("ASSISTANT | {message_content}");
-            }
-            else // if message is from user:
-            {
-                prompt_messages.push(async_openai::types::chat::ChatCompletionRequestUserMessage::from(message_content.clone()).into()); // mark as usual message
-                log::debug!("USER      | {message_content}");
-            }
-        }
-
         let typing = msg.channel_id.start_typing(&ctx.http); // set typing status as loading screen
-        match prompt(&self.openai_client, &self.config.MODEL, prompt_messages).await // prompt llm, reformat messages each into 1 string with only necessary information
+        match prompt
+        (
+            &self.openai_client,
+            &self.config.MODEL,
+            &discord_bot_user,
+            &guild_members,
+            self.config.SYSTEM_PROMPT.as_deref().unwrap_or_default(),
+            &message_history).await // prompt llm, reformat messages each into 1 string with only necessary information
         {
             Ok(o) => replies = o,
             Err(e) =>
             {
-                log::error!("Prompting \"{}\", model \"{}\" failed with: {e}", self.config.OPENAI_URL, self.config.MODEL.as_ref().unwrap_or(&"[default model]".to_owned()));
+                log::error!("Prompting \"{}\", model \"{}\" failed with: {e}", self.config.OPENAI_URL, self.config.MODEL);
                 return;
             }
         }
@@ -159,23 +134,57 @@ impl serenity::all::EventHandler for DiscordBot
 /// Prompts a LLM at `openai_client` with `messages` and returns its replies.
 ///
 /// # Arguments
-/// - `openai_client`: Client to an OpenAI comptible API.
-/// - `model`: Which model in the backend to use. Pass `None` or `""` to use the default model.
-/// - `messages`: Message history to send for prompt. Expects to include system prompt and user messages, and within user message content expects timestamp, author, content and so on to be hardcoded together and parsed from LLM with the system prompt.
+/// - `openai_client`: client to an OpenAI comptible API
+/// - `model`: which model in the backend to use
+/// - `discord_bot_user`: own discord id to determine mark own messages with role "assistant"
+/// - `guild_members`: list of all guild members to add author nicknames
+/// - `system_prompt`: system prompt to set general model behaviour
+/// - `message_history`: chat message history to send
 ///
 /// # Returns
 /// - LLM reply or error
-async fn prompt(openai_client: &async_openai::Client<async_openai::config::OpenAIConfig>, model: &Option<String>, messages: Vec<async_openai::types::chat::ChatCompletionRequestMessage>) -> Result<Vec<String>, PromptError>
+async fn prompt(openai_client: &async_openai::Client<async_openai::config::OpenAIConfig>, model: &str, discord_bot_user: &serenity::all::CurrentUser, guild_members: &Vec<serenity::all::Member>, system_prompt: &str, message_history: &Vec<serenity::all::Message>) -> Result<Vec<String>, PromptError>
 {
+    let mut payload: Vec<async_openai::types::chat::ChatCompletionRequestMessage> = vec![];
     let mut replies: Vec<String> = vec![]; // replies to return, can be more than 1 if configured
 
 
-    let mut request = async_openai::types::chat::CreateChatCompletionRequestArgs::default();
-    if let Some(s) = model // if model contains value: set in request
+    payload.push(async_openai::types::chat::ChatCompletionRequestSystemMessage::from(system_prompt).into()); // add configured system prompt
+
+    let mut guild_member_list = vec![]; // list of all guild users to send as header message, so bot also knows people who have not writte within context window
+    for guild_member in guild_members
     {
-        if s.is_empty() == false {request.model(s);}
+        guild_member_list.push(format!("{} {} ({})", guild_member.user.id, guild_member.user.name, guild_member.nick.as_deref().unwrap_or_default()));
     }
-    request.messages(messages); // set system prompt and message history
+    let message_content = format!("This is a list of all users in the following format: user_id user_name (user_nickname)\n{}", guild_member_list.join("\n"));
+    payload.push(async_openai::types::chat::ChatCompletionRequestUserMessage::from(message_content.clone()).into()); // add guild member list
+    log::debug!("SYSTEM    | [...]\nSYSTEM    | {message_content}");
+
+    for message in message_history // append messages
+    {
+        let user_nickname;
+        match guild_members.iter().find(|m| m.user.id == message.author.id) // find guild member with same id as message author
+        {
+            Some(s) => user_nickname = s.nick.clone().unwrap_or_default(), // get guild nickname
+            None => user_nickname = "".to_owned(),
+        }
+        let message_content = format!("[{}] {} {} ({}): {}", message.timestamp, message.author.id, message.author.name, user_nickname, message.content); // build prompt message
+        if message.author.id == discord_bot_user.id // if message is from bot:
+        {
+            payload.push(async_openai::types::chat::ChatCompletionRequestAssistantMessage::from(message_content.clone()).into()); // mark as assistant message
+            log::debug!("ASSISTANT | {message_content}");
+        }
+        else // if message is from user:
+        {
+            payload.push(async_openai::types::chat::ChatCompletionRequestUserMessage::from(message_content.clone()).into()); // mark as usual message
+            log::debug!("USER      | {message_content}");
+        }
+    }
+
+
+    let mut request = async_openai::types::chat::CreateChatCompletionRequestArgs::default();
+    request.model(model);
+    request.messages(payload); // set system prompt and message history
     let request = request.build()?;
 
     let r = openai_client

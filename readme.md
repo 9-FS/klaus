@@ -28,9 +28,9 @@ Klaus brings your local large language model from your Open AI compatible API (l
 
     This authorises the program to the discord bot user.
 
-- `MODEL`, optional, defaults to `""`
+- `MODEL`, defaults to `""`
 
-    Setting this changes the model that is being used by Open AI compatible API. If no model is specified, generally its default is used.
+    Setting this changes the model that is being used by Open AI compatible API. If no model is specified, the server's default might be used or an error returned.
 
 - `OPENAI_TOKEN`, defaults to `""`
 
