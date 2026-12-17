@@ -96,7 +96,8 @@ impl serenity::all::EventHandler for DiscordBot
             self.config.SYSTEM_PROMPT.as_deref().unwrap_or_default(),
             &discord_bot_user,
             &guild_members,
-            &message_history).await // prompt llm, reformat messages each into 1 string with only necessary information
+            &message_history,
+            self.config.WEB_SEARCH.unwrap_or_default()).await // prompt llm, reformat messages each into 1 string with only necessary information
         {
             Ok(o) => reply = o,
             Err(e) =>
@@ -137,24 +138,23 @@ impl serenity::all::EventHandler for DiscordBot
 /// - `discord_bot_user`: own discord id to determine mark own messages with role "assistant"
 /// - `guild_members`: list of all guild members to add author nicknames
 /// - `messages`: chat message history to send
+/// - `web_search`: search the web before answering
 ///
 /// # Returns
 /// - LLM reply or error
-async fn prompt(url: &str, model: &str, token: &str, system_prompt: &str, discord_bot_user: &serenity::all::CurrentUser, guild_members: &Vec<serenity::all::Member>, message_history: &Vec<serenity::all::Message>) -> Result<String, PromptError>
+async fn prompt(url: &str, model: &str, token: &str, system_prompt: &str, discord_bot_user: &serenity::all::CurrentUser, guild_members: &Vec<serenity::all::Member>, message_history: &Vec<serenity::all::Message>, web_search: bool) -> Result<String, PromptError>
 {
-    let mut payload: Vec<serde_json::Value>; // prompt payload, contains system prompt and messages with author name and content
+    let mut payload: Vec<serde_json::Value> = vec![]; // prompt payload, contains system prompt and messages with author name and content
 
-
-    payload = vec![serde_json::json!({"role": "system", "content": system_prompt})]; // add configured system prompt
 
     let mut guild_member_list = vec![]; // list of all guild users to send as header message, so bot also knows people who have not written within context window
     for guild_member in guild_members
     {
         guild_member_list.push(format!("{} {} ({})", guild_member.user.id, guild_member.user.name, guild_member.nick.as_deref().unwrap_or_default()));
     }
-    let message_content = format!("This is a list of all users in the following format: user_id user_name (user_nickname)\n{}", guild_member_list.join("\n"));
+    let message_content = format!("{system_prompt}\n\n# User List\n\nThis is a list of all users in the following format: user_id user_name (user_nickname)\n\n{}", guild_member_list.join("\n"));
     payload.push(serde_json::json!({"role": "system", "content": message_content})); // add guild member list
-    log::debug!("SYSTEM    | [...]\nSYSTEM    | {message_content}");
+    log::debug!("SYSTEM    | {message_content}");
 
     for message in message_history // append messages
     {
@@ -184,11 +184,14 @@ async fn prompt(url: &str, model: &str, token: &str, system_prompt: &str, discor
         .post(url)
         .bearer_auth(token)
         .json(&serde_json::json!({
-            "model": model,
+            "features": {"web_search": web_search},
             "messages": payload,
+            "model": model,
+            "params": {"function_calling": "legacy"},
         }))
         .send().await?
         .json::<serde_json::Value>().await?;
+    log::debug!("{r:#?}"); // TODO Anwort beschwert sich über zu kleine Kontextgröße? Opencode vermutet auch evt. Fehler bei Suchengine
 
 
     return Ok(r["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_owned()); // retrieve only reply content, dont call to_string because it would reserialise the values as string, showing "" around the message and the newlines as \n and so on
